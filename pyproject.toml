@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shipcast"
+version = "0.1.0"
+description = "Leakage-aware rolling-origin backtesting for panel demand forecasts"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<4",
+]
+
+[project.optional-dependencies]
+# 무거운 모델 의존성은 핵심과 분리한다: 하나가 설치되지 않는 환경에서도 backtest는 동작해야 한다.
+ml = ["scikit-learn>=1.4,<2", "xgboost>=2.0,<4"]
+stats = ["statsmodels>=0.14.2,<1"]
+prophet = ["prophet>=1.1.5,<2"]
+models = ["shipcast[ml,stats,prophet]"]
+test = ["pytest>=8,<10", "pytest-cov>=5,<8", "scikit-learn>=1.4,<2"]
+dev = ["shipcast[test]", "ruff>=0.6,<1", "black>=24"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.black]
+line-length = 100
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]
+"examples/*" = ["D"]
