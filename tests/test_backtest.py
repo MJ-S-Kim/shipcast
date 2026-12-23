@@ -176,7 +176,7 @@ def test_backtest_joins_the_plan_known_at_each_origin():
             as_of=lambda origin: origin + pd.offsets.MonthEnd(0),
         ),
     )
-    # 3월 말 시점: 4월 계획은 없고, 5월은 3월 10일 버전만 알려져 있다.
+    # At the end of March, April has no plan and only the March 10 version of May is known.
     assert np.isnan(out["y_pred"].iloc[0])
     assert out["y_pred"].iloc[1] == 1.0
 
@@ -240,7 +240,7 @@ def test_seasonal_naive_rejects_fractional_length():
 
 
 def test_seasonal_naive_does_not_construct_missing_time_before_training():
-    # 학습 시작 전날의 02:30은 일광절약시간 전환으로 존재하지 않는다.
+    # 02:30 on the day before the history starts does not exist (daylight saving time).
     periods = pd.date_range("2024-03-11 02:30", periods=5, freq="D", tz="America/New_York")
     panel = make_panel(n=5, items=("a",)).assign(month=periods)
     schema = PanelSchema(time="month", target="y", series=("item",), freq="D")
@@ -318,7 +318,7 @@ def test_boolean_index_does_not_match_integer_row_labels():
 
 
 def test_category_codes_agree_between_history_and_future():
-    # 코드를 그대로 쓰는 모델(xgboost 2.x 등)은 어긋난 코드로도 오류 없이 다른 품목을 예측한다.
+    # Models using raw codes (xgboost 2.x) would silently predict another item on a mismatch.
     panel = make_panel(n=4, items=("a", "b", "c")).astype({"item": "category"})
     panel = panel[(panel["item"] != "b") | (panel["month"] < "2024-04-01")]
 

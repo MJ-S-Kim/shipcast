@@ -11,12 +11,9 @@ from shipcast.exceptions import InsufficientHistoryError, InvalidInputError
 class Split:
     """One forecast origin.
 
-    Attributes
-    ----------
-    train : pandas.DatetimeIndex
-        Periods whose actuals are known at the origin.
-    test : pandas.DatetimeIndex
-        The ``horizon`` periods that follow immediately.
+    Attributes:
+        train: Periods used for training. The last one is the origin.
+        test: Periods to forecast, immediately after the origin.
     """
 
     train: pd.DatetimeIndex
@@ -36,33 +33,32 @@ def rolling_origin_splits(
     step: int = 1,
     max_train: int | None = None,
 ) -> list[Split]:
-    """Build rolling-origin splits.
+    """Build train/test splits by moving the forecast origin through time.
 
-    Parameters
-    ----------
-    periods : pandas.DatetimeIndex
-        Strictly increasing, unique periods.
-    horizon : int
-        Number of periods forecast from each origin.
-    min_train : int
-        Number of training periods at the first origin.
-    step : int, default 1
-        Number of periods between consecutive origins.
-    max_train : int, optional
-        Keep only the latest ``max_train`` training periods (sliding window).
-        By default the window expands.
+    Args:
+        periods: Unique periods in increasing order.
+        horizon: Number of periods forecast from each origin.
+        min_train: Number of training periods at the first origin.
+        step: Number of periods between consecutive origins.
+        max_train: Maximum number of training periods. The training window
+            keeps growing if omitted, and slides once it reaches this length
+            otherwise.
 
-    Returns
-    -------
-    list of Split
-        Ordered by origin. Every split has a complete horizon.
+    Returns:
+        Splits ordered by origin, each with a complete horizon.
 
-    Raises
-    ------
-    InvalidInputError
-        If a parameter or the period order is invalid.
-    InsufficientHistoryError
-        If not even one complete split fits.
+    Raises:
+        InvalidInputError: If a parameter or the order of periods is invalid.
+        InsufficientHistoryError: If not even one complete split fits.
+
+    Examples:
+        >>> import pandas as pd
+        >>> from shipcast.backtest import rolling_origin_splits
+        >>> periods = pd.date_range("2026-01-01", periods=5, freq="MS")
+        >>> for split in rolling_origin_splits(periods, horizon=2, min_train=2):
+        ...     print(split.train.month.tolist(), "->", split.test.month.tolist())
+        [1, 2] -> [3, 4]
+        [1, 2, 3] -> [4, 5]
     """
     lengths = {"horizon": horizon, "min_train": min_train, "step": step}
     if max_train is not None:

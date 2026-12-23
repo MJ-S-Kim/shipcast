@@ -9,38 +9,51 @@ from shipcast.exceptions import InvalidInputError
 
 
 def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
-    """Summarise forecast errors per model.
+    """Summarize forecast errors per model.
 
-    Only rows with finite predictions from **every** model are scored. Otherwise a model that
-    skips difficult rows would look better than one that attempts them.
+    Only rows with finite predictions from **every** model are scored.
+    Otherwise, a model that skips difficult rows would look better than one that
+    attempts them.
 
-    Parameters
-    ----------
-    predictions : pandas.DataFrame
-        Output of :func:`shipcast.backtest.run_backtest`. Columns added to it,
-        such as a customer group, must have the same value for every model.
-    by : sequence of str
-        Additional grouping columns, e.g. ``["lead"]`` or a customer group.
+    Args:
+        predictions: Output of :func:`shipcast.backtest.run_backtest`. Columns
+            added to it, such as a customer group, must have the same value for
+            every model.
+        by: Additional grouping columns, such as ``["lead"]``.
 
-    Returns
-    -------
-    pandas.DataFrame
-        Indexed by ``by`` and ``model`` with columns
+    Returns:
+        Error table indexed by ``by`` and ``model``, with the following columns.
 
-        - ``mae``: mean absolute error
-        - ``wape``: sum of absolute errors / sum of absolute actuals
-        - ``bias``: sum of (prediction - actual) / sum of absolute actuals;
-          positive means over-forecasting
-        - ``n_scored``, ``n_total``: rows scored and rows available
+        - ``mae``: mean absolute error.
+        - ``wape``: sum of absolute errors divided by sum of absolute actuals.
+        - ``bias``: sum of errors (prediction minus actual) divided by sum of
+          absolute actuals. Positive means over-forecasting.
+        - ``n_scored``: number of rows scored.
+        - ``n_total``: number of rows available.
 
-        ``wape`` and ``bias`` are NaN if all actuals are zero, and every error
-        is NaN if no row is scored.
+        ``wape`` and ``bias`` are NaN if all scored actuals are zero. All three
+        errors are NaN if no row is scored.
 
-    Raises
-    ------
-    InvalidInputError
-        If required columns are missing, ``by`` includes ``model``, or a model
-        has multiple predictions for the same row.
+    Raises:
+        InvalidInputError: If required columns are missing, ``by`` includes
+            ``model``, or a model has several predictions for the same row.
+
+    Examples:
+        >>> import pandas as pd
+        >>> from shipcast.backtest import score
+        >>> predictions = pd.DataFrame(
+        ...     {
+        ...         "product": ["A", "B"],
+        ...         "origin": pd.Timestamp("2026-01-01"),
+        ...         "lead": 1,
+        ...         "model": "naive",
+        ...         "y_true": [10.0, 30.0],
+        ...         "y_pred": [12.0, 24.0],
+        ...     }
+        ... )
+        >>> errors = score(predictions).loc["naive"]
+        >>> float(errors["wape"]), float(errors["bias"])
+        (0.2, -0.1)
     """
     by = list(by)
     required = {"origin", "lead", "model", "y_true", "y_pred", *by}
@@ -51,14 +64,14 @@ def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
         raise InvalidInputError("'model' is always a grouping column; remove it from by")
 
     row_id = [c for c in predictions.columns if c not in {"model", "y_true", "y_pred"}]
-    # 중복 예측이 다른 모델의 누락을 가리면 공통 행 수가 부풀려진다.
+    # A duplicate from one model would hide a missing prediction from another.
     if predictions.duplicated([*row_id, "model"]).any():
         raise InvalidInputError("duplicate predictions for the same row and model")
     predicted = np.isfinite(predictions["y_pred"])
     n_predicted = predicted.groupby(
         [predictions[c] for c in row_id], observed=True, dropna=False
     ).transform("sum")
-    # 모델 수와 비교한다: 행 자체가 없는 모델도 예측하지 못한 것으로 센다.
+    # Compare with the number of models so that an absent row counts as not predicted.
     comparable = n_predicted == predictions["model"].nunique()
 
     error = (predictions["y_pred"] - predictions["y_true"]).where(comparable)
@@ -69,7 +82,7 @@ def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
             "abs_actual": predictions["y_true"].abs().where(comparable),
         }
     )
-    # 이름이 아니라 값으로 묶는다: by 컬럼 이름이 parts의 컬럼과 같아도 덮어쓰이지 않는다.
+    # Group by values, not names: a by column may share its name with a column of parts.
     grouped = parts.groupby([predictions[c] for c in [*by, "model"]], observed=True, dropna=False)
     total = grouped[["abs_error", "error", "abs_actual"]].sum(min_count=1)
     denominator = total["abs_actual"].where(total["abs_actual"] > 0)

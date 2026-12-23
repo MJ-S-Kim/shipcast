@@ -43,6 +43,7 @@
 src/shipcast/        패키지 (backtest/ = 모범 모듈)
 tests/               pytest
 examples/            가상 데이터 사용 예
+docs/                Sphinx API 문서 (docstring에서 자동 생성)
 config/              예제 설정 (실제 설정은 저장소 밖)
 ```
 
@@ -50,19 +51,31 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 **`src/shipcast/backtest/`가 수준의 기준이다.** 새 모듈을 만들기 전에 이 폴더의 코드·README·`tests/test_backtest.py`를 먼저 읽고 같은 수준으로 만든다. 구조를 정할 때는 `designing-analysis-packages` 스킬을 쓴다.
 
 - 검증된 라이브러리를 먼저 쓴다. 직접 구현하면 레퍼런스 구현과 비교하는 테스트를 넣는다(예: 분할은 scikit-learn `TimeSeriesSplit`과 비교).
-- 공개 함수·클래스에는 type hint와 numpy 형식 docstring을 쓰고 `__all__`에 올린다. 내부용은 `_`로 시작한다.
+- 공개 함수·클래스에는 type hint와 docstring을 쓰고 `__all__`에 올린다. 내부용은 `_`로 시작한다. 새 공개 API는 `docs/`에도 추가한다.
 - 입력은 공개 API 경계에서만 검증하고 `shipcast.exceptions`의 예외로 실패시킨다.
 - 바뀔 수 있는 값(컬럼명·지평·계절 길이·모델 파라미터·경로)은 코드에 박지 않고 인자나 설정 파일로 받는다.
 - 모듈마다 `README.md`에 방법·수식·가정·한계를 보고서에 인용할 수 있는 수준으로 쓴다.
 - 요청받지 않은 기능·추상화는 만들지 않는다. 쓰임이 하나뿐이면 베이스 클래스를 만들지 않는다.
-- 주석은 코드가 하는 일이 아니라 그렇게 한 이유를 쓴다.
 - 새 의존성은 꼭 필요할 때만, 하한·상한을 적어 추가한다. 무거운 것은 선택 설치(extras)로 분리한다.
 
+### 읽기 좋은 코드
+처음 보는 사람이 파일을 위에서부터 읽으며 이해할 수 있어야 한다.
+
+- **구조**: 파일 하나는 한 가지 주제, 함수 하나는 한 가지 일만 맡는다. 공개 함수를 위에, 그 함수가 쓰는 내부 함수를 아래에 둔다.
+- **이름**: 줄임말 없이, 주석이 없어도 뜻이 통하게 짓는다.
+- **docstring**: Google 스타일. 한 줄 요약 → 꼭 필요한 개념 설명 → `Args` / `Returns` / `Raises` → `Examples` 순서로 쓴다. 타입은 type hint에만 적는다. 긴 설명과 수식은 모듈 README에 둔다.
+- **예시**: `Examples`는 pytest가 실제로 실행한다. 손으로 확인할 수 있는 작은 숫자를 쓴다.
+- **주석**: 코드를 되풀이하지 않고 그렇게 한 이유만 쓴다.
+- **언어**: 코드 파일(docstring·주석·오류 메시지·설정 파일)은 영어, README와 이 지침은 한국어로 쓴다. docstring 언어는 프로젝트 목적에 따라 사용자가 바꿀 수 있다. 작업을 마칠 때 코드 파일에 한글이 남아 있으면 위치를 알려 주되, 필요해서 넣은 것이면 그대로 둔다.
+- **마무리**: README와 함수 이름만 보고 흐름을 설명할 수 있는지 다시 읽어 본다. 안 되면 고친다.
+
+### 마무리 점검
 작업을 마치기 전에 모두 통과시킨다.
 ```
 ./.venv/Scripts/python.exe -m black .
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m pytest --cov=shipcast
+./.venv/Scripts/python.exe -m sphinx -W -b html docs docs/_build/html
 ```
 
 ## 예측 평가 규율

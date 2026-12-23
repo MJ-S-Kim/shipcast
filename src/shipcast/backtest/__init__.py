@@ -1,7 +1,8 @@
 """Rolling-origin backtesting for panel data."""
 
 from shipcast.backtest.baselines import from_column, naive, seasonal_naive
-from shipcast.backtest.runner import Forecaster, PanelSchema, PlanSource, run_backtest
+from shipcast.backtest.runner import run_backtest
+from shipcast.backtest.schema import Forecaster, PanelSchema, PlanSource
 from shipcast.backtest.scoring import score
 from shipcast.backtest.snapshot import select_snapshot
 from shipcast.backtest.splits import Split, rolling_origin_splits

@@ -1,4 +1,7 @@
-"""가상(synthetic) 데이터로 backtest 전체 흐름을 보여준다. 수치는 성능이 아니라 동작 확인용이다."""
+"""Run a complete backtest on synthetic data.
+
+The numbers only show that the pipeline works. They are not a performance claim.
+"""
 
 import tomllib
 from pathlib import Path
@@ -19,14 +22,16 @@ from shipcast.backtest import (
 CONFIG = Path(__file__).parents[1] / "config" / "example_synthetic.toml"
 
 
-def make_synthetic(cfg: dict, schema: PanelSchema, plan_cfg: dict):
-    """계절성이 있는 출하 실적과, 버전별로 정확도가 다른 계획을 만든다."""
+def make_synthetic(
+    cfg: dict, schema: PanelSchema, plan_cfg: dict
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Create seasonal shipments and plans whose later versions are more accurate."""
     rng = np.random.default_rng(cfg["seed"])
     months = pd.date_range(cfg["start"], periods=cfg["n_periods"], freq=schema.freq)
     panel = pd.MultiIndex.from_product(
         [cfg["products"], cfg["customer_groups"], months], names=list(schema.keys)
     ).to_frame(index=False)
-    season = np.sin(2 * np.pi * panel[schema.time].dt.month / 12)
+    season = np.sin(2 * np.pi * panel[schema.time].dt.month / cfg["season_length"])
     noise = rng.normal(0, cfg["noise_sd"], len(panel))
     panel[schema.target] = (cfg["base_level"] + cfg["season_amplitude"] * season + noise).clip(
         lower=0
@@ -66,13 +71,13 @@ def main() -> None:
             data=plan_versions,
             published_at=cfg["plans"]["published_at"],
             values=tuple(cfg["plans"]["values"]),
-            # 월초 날짜로 적힌 origin 월이 마감된 시점(그 달 말일)에 예측한다고 가정한다.
+            # Months are stamped on their first day; forecasts are made after the month closes.
             as_of=lambda origin: origin + pd.offsets.MonthEnd(0),
         ),
     )
-    print("[synthetic] 전체")
+    print("[synthetic] Overall")
     print(score(predictions).round(3), end="\n\n")
-    print("[synthetic] 몇 개월 뒤 예측인지(lead)별")
+    print("[synthetic] By lead (months ahead)")
     print(score(predictions, by=["lead"]).round(3))
 
 

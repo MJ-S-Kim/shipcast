@@ -1,4 +1,4 @@
-# 데이터 — 실데이터·가상데이터 모두 커밋 금지
+# Data: never commit real or synthetic data
 data/
 
 # Python
@@ -14,6 +14,9 @@ venv/
 .coverage
 coverage.xml
 .ipynb_checkpoints/
+
+# Documentation build
+docs/_build/
 
 # OS
 .DS_Store

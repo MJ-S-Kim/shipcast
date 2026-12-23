@@ -1,4 +1,4 @@
-# 예제 설정. 실제 프로젝트는 이 파일을 복사해 저장소 밖에서 관리한다.
+# Settings of the example. For a real project, copy this file and keep it outside the repository.
 [schema]
 time = "month"
 target = "shipped"
@@ -22,9 +22,10 @@ n_periods = 48
 products = ["P1", "P2"]
 customer_groups = ["A", "B"]
 base_level = 100.0
+season_length = 12
 season_amplitude = 30.0
 noise_sd = 8.0
-# 계획은 대상 월에 가까울수록 정확해진다: {대상 월 몇 개월 전 발행, 오차 표준편차}
+# Plans published closer to the planned month have a smaller error.
 plan_versions = [
     { months_before = 3, error_sd = 30.0 },
     { months_before = 1, error_sd = 15.0 },
