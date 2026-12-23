@@ -11,16 +11,30 @@
 순서대로 진행하고, 끝나면 파이썬 버전·패키지 버전·테스트 결과·실패 항목을 요약해 알린다.
 
 1. 위의 push 차단 명령을 실행한다.
-2. 파이썬 3.11 이상(권장 3.12, 64비트)을 찾는다. Windows에서 `WindowsApps` 경로의 `python`은 Store 연결용 껍데기이므로 제외한다. `py -0p`로 확인한다.
-3. 없으면 설치 방법을 사용자에게 알리고 **확인을 받은 뒤** 사용자 계정에만 설치한다. 먼저 `winget install --id Python.Python.3.12 --scope user`, 안 되면 python.org의 3.12.10 64비트 설치 파일. 설치 후에는 새 터미널에서 다시 확인한다.
-4. 저장소 폴더에서 가상환경을 만들고 설치한다.
+2. `py -0p`로 파이썬 3.11 이상(권장 3.12, 64비트)을 찾는다. `py`가 없으면 `where.exe python`과 아래의 사용자 설치 경로를 확인한다. `WindowsApps` 경로에 있고 실행해도 버전이 나오지 않는 것은 Store로 연결만 하는 별칭이므로 제외한다.
+3. 없으면 설치 방법과 약관 동의 옵션을 알리고 **사용자 확인을 받은 뒤** 사용자 계정에만 설치한다. 비대화형 셸에서는 소스와 패키지의 약관 질문을 각각 처리하고 설치 창도 끈다.
+   ```
+   winget install --id Python.Python.3.12 --exact --source winget --scope user --custom "InstallLauncherAllUsers=0" --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+   ```
+   `winget`을 쓸 수 없으면 python.org의 3.12.10 64비트 설치 파일을 받은 폴더에서 실행한다.
+   - PowerShell은 설치가 끝날 때까지 기다린다. `Start-Process -Wait -FilePath ./python-3.12.10-amd64.exe -ArgumentList '/quiet InstallAllUsers=0 InstallLauncherAllUsers=0'`
+   - Git Bash는 `/quiet`의 경로 변환을 막는다. `MSYS2_ARG_CONV_EXCL=/quiet ./python-3.12.10-amd64.exe /quiet InstallAllUsers=0 InstallLauncherAllUsers=0`
+4. 저장소 폴더에서 가상환경을 만든다. 3.12가 아닌 버전은 선택한 버전과 경로로 바꾼다. 설치 직후 현재 셸에서 `py`를 찾지 못하거나 런처가 없으면 첫 줄만 아래의 셸별 명령으로 대체한다.
+   - PowerShell은 `& "$env:LOCALAPPDATA/Programs/Python/Python312/python.exe" -m venv .venv`
+   - Git Bash는 `"$(cygpath -u "$LOCALAPPDATA")/Programs/Python/Python312/python.exe" -m venv .venv`
+
    ```
    py -3.12 -m venv .venv
-   .\.venv\Scripts\python -m pip install -e ".[dev]"
-   .\.venv\Scripts\python -m pytest
-   .\.venv\Scripts\python examples\backtest_synthetic.py
+   ./.venv/Scripts/python.exe -m pip install -e ".[dev]"
+   ./.venv/Scripts/python.exe -m pytest
+   ./.venv/Scripts/python.exe -X utf8 examples/backtest_synthetic.py
    ```
-5. 모델 패키지를 하나씩 설치한다. 하나가 실패해도 나머지는 계속한다: `".[ml]"`(scikit-learn·xgboost), `".[stats]"`(statsmodels), `".[prophet]"`.
+5. 모델 패키지를 하나씩 설치한다. 하나가 실패해도 나머지는 계속한다. `-e`를 빼면 설치본이 고정된 복사본으로 바뀌어 이후 코드 수정이 반영되지 않는다.
+   ```
+   ./.venv/Scripts/python.exe -m pip install -e ".[ml]"
+   ./.venv/Scripts/python.exe -m pip install -e ".[stats]"
+   ./.venv/Scripts/python.exe -m pip install -e ".[prophet]"
+   ```
 
 프록시·인증서·보안 정책 때문에 막히면 **우회하거나 검증을 끄지 않는다**(`--trusted-host`, SSL 검증 해제 금지). 멈추고 에러와 함께 IT 부서에 물어볼 내용(예: 사내 PyPI 미러 주소)을 정리해 알린다.
 
@@ -46,9 +60,9 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 
 작업을 마치기 전에 모두 통과시킨다.
 ```
-.\.venv\Scripts\python -m black .
-.\.venv\Scripts\python -m ruff check .
-.\.venv\Scripts\python -m pytest --cov=shipcast
+./.venv/Scripts/python.exe -m black .
+./.venv/Scripts/python.exe -m ruff check .
+./.venv/Scripts/python.exe -m pytest --cov=shipcast
 ```
 
 ## 예측 평가 규율

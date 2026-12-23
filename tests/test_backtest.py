@@ -64,6 +64,13 @@ def test_splits_reject_short_history_and_bad_parameters():
         rolling_origin_splits(periods[::-1], horizon=1, min_train=2)
 
 
+@pytest.mark.parametrize("name", ["horizon", "min_train", "step", "max_train"])
+def test_split_lengths_must_be_integers(name):
+    periods = pd.date_range("2024-01-01", periods=6, freq="D")
+    with pytest.raises(InvalidInputError, match=name):
+        rolling_origin_splits(periods, **{"horizon": 1, "min_train": 2, name: 2.5})
+
+
 # --- leakage
 
 
@@ -79,6 +86,15 @@ def test_forecaster_never_sees_future_actuals_or_undeclared_columns():
         return np.zeros(len(future))
 
     run_backtest(panel, {"spy": spy}, schema, horizon=2, min_train=3)
+
+
+@pytest.mark.parametrize("role", [{"series": ("item", "y")}, {"known_future": ("y",)}])
+def test_target_cannot_reach_future_through_the_schema(role):
+    schema = PanelSchema(
+        **{"time": "month", "target": "y", "series": ("item",), "freq": "MS"} | role
+    )
+    with pytest.raises(InvalidInputError, match="target"):
+        run_backtest(make_panel(), {"n": naive(schema)}, schema, horizon=1, min_train=3)
 
 
 def test_changing_the_future_does_not_change_earlier_predictions():
@@ -165,6 +181,25 @@ def test_backtest_joins_the_plan_known_at_each_origin():
     assert out["y_pred"].iloc[1] == 1.0
 
 
+def test_string_plan_keys_preserve_panel_categories():
+    panel = make_panel(n=5).astype({"item": "category"})
+
+    def forecast(history, future):
+        assert future["item"].cat.categories.equals(history["item"].cat.categories)
+        return future["plan"]
+
+    out = run_backtest(
+        panel,
+        {"plan": forecast},
+        SCHEMA,
+        horizon=1,
+        min_train=4,
+        plans=PlanSource(make_plans(), "published", ("plan",), lambda origin: origin),
+    )
+    assert out["y_pred"].iloc[0] == 1.0
+    assert np.isnan(out["y_pred"].iloc[1])
+
+
 def test_from_column_refuses_undeclared_column():
     with pytest.raises(InvalidInputError, match="not available"):
         run_backtest(
@@ -199,6 +234,42 @@ def test_seasonal_naive_wraps_when_horizon_exceeds_season():
     assert out["y_pred"].tolist() == [102.0, 103.0, 102.0]
 
 
+def test_seasonal_naive_rejects_fractional_length():
+    with pytest.raises(InvalidInputError, match="season_length"):
+        seasonal_naive(SCHEMA, season_length=1.5)
+
+
+def test_seasonal_naive_does_not_construct_missing_time_before_training():
+    # 학습 시작 전날의 02:30은 일광절약시간 전환으로 존재하지 않는다.
+    periods = pd.date_range("2024-03-11 02:30", periods=5, freq="D", tz="America/New_York")
+    panel = make_panel(n=5, items=("a",)).assign(month=periods)
+    schema = PanelSchema(time="month", target="y", series=("item",), freq="D")
+    out = run_backtest(
+        panel, {"s": seasonal_naive(schema, season_length=4)}, schema, horizon=2, min_train=3
+    )
+    assert np.isnan(out["y_pred"].iloc[0])
+    assert out["y_pred"].iloc[1] == 100.0
+
+
+@pytest.mark.parametrize("freq", ["D", "W-MON", "MS"])
+@pytest.mark.parametrize("unit", ["s", "us", "ns"])
+def test_seasonal_naive_matches_formula_for_every_freq_and_datetime_unit(freq, unit):
+    season, horizon = 3, 7
+    periods = pd.date_range("2024-01-01", periods=15, freq=freq, unit=unit)
+    panel = pd.DataFrame({"item": "a", "month": periods, "y": np.arange(15.0)})
+    schema = PanelSchema(time="month", target="y", series=("item",), freq=freq)
+    out = run_backtest(
+        panel,
+        {"s": seasonal_naive(schema, season_length=season)},
+        schema,
+        horizon=horizon,
+        min_train=4,
+    )
+    origin = out["origin"].map({p: i for i, p in enumerate(periods)})
+    expected = origin + out["lead"] - season * np.ceil(out["lead"] / season)
+    assert out["y_pred"].tolist() == expected.tolist()
+
+
 def test_new_series_gets_nan_from_naive():
     panel = make_panel(n=4)
     panel = panel[(panel["item"] == "a") | (panel["month"] == "2024-04-01")]
@@ -215,6 +286,48 @@ def test_series_output_is_aligned_by_index():
 
     out = run_backtest(make_panel(), {"m": shuffled}, SCHEMA, horizon=2, min_train=3)
     assert (out["y_pred"] == out["month"].dt.month).all()
+
+
+def test_nullable_plan_with_missing_value_becomes_nan():
+    plans = make_plans().astype({"plan": "Int64"})
+    out = run_backtest(
+        make_panel(n=5, items=("a",)),
+        {"plan": from_column("plan")},
+        SCHEMA,
+        horizon=2,
+        min_train=3,
+        plans=PlanSource(plans, "published", ("plan",), as_of=lambda origin: origin),
+    )
+    assert out["y_pred"].isna().tolist() == [True, True]
+
+
+def test_missing_prediction_in_object_array_becomes_nan():
+    out = run_backtest(
+        make_panel(n=4), {"m": lambda h, f: np.array([pd.NA, 2])}, SCHEMA, horizon=1, min_train=3
+    )
+    assert np.isnan(out["y_pred"].iloc[0])
+    assert out["y_pred"].iloc[1] == 2.0
+
+
+def test_boolean_index_does_not_match_integer_row_labels():
+    def misaligned(history, future):
+        return pd.Series([1.0, 2.0], index=[True, False])
+
+    with pytest.raises(InvalidInputError, match="index"):
+        run_backtest(make_panel(n=4), {"m": misaligned}, SCHEMA, horizon=1, min_train=3)
+
+
+def test_category_codes_agree_between_history_and_future():
+    # 코드를 그대로 쓰는 모델(xgboost 2.x 등)은 어긋난 코드로도 오류 없이 다른 품목을 예측한다.
+    panel = make_panel(n=4, items=("a", "b", "c")).astype({"item": "category"})
+    panel = panel[(panel["item"] != "b") | (panel["month"] < "2024-04-01")]
+
+    def by_code(history, future):
+        last = history.groupby(history["item"].cat.codes)["y"].last()
+        return future["item"].cat.codes.map(last)
+
+    out = run_backtest(panel, {"m": by_code}, SCHEMA, horizon=1, min_train=3)
+    assert out.set_index("item")["y_pred"].to_dict() == {"a": 102.0, "c": 302.0}
 
 
 def test_wrong_length_output_is_rejected():
@@ -271,6 +384,30 @@ def test_score_compares_models_on_common_rows_only():
     assert out.loc["m1", "wape"] == pytest.approx(0.2)
 
 
+def test_score_excludes_rows_absent_for_one_model():
+    out = score(make_predictions().dropna())
+    assert out["n_scored"].to_dict() == {"m1": 1, "m2": 1}
+    assert out["n_total"].to_dict() == {"m1": 2, "m2": 1}
+
+
+def test_duplicate_prediction_cannot_replace_an_absent_model():
+    predictions = make_predictions().iloc[[0, 1, 2, 1]]
+    with pytest.raises(InvalidInputError, match="duplicate"):
+        score(predictions)
+
+
+def test_score_keeps_rows_with_a_null_attribute():
+    predictions = make_predictions().query("model == 'm1'").assign(group=["x", None])
+    assert score(predictions).loc["m1", "n_scored"] == 2
+    assert score(predictions, by=["group"])["n_total"].tolist() == [1, 1]
+
+
+def test_score_by_categorical_omits_unused_categories():
+    predictions = make_predictions().query("model == 'm1'")
+    predictions["item"] = pd.Categorical(predictions["item"], categories=["a", "b", "unused"])
+    assert len(score(predictions, by=["item"])) == 2
+
+
 def test_score_is_nan_when_actuals_are_all_zero():
     out = score(make_predictions().query("model == 'm1'").assign(y_true=0.0))
     assert np.isnan(out.loc["m1", "wape"])
@@ -280,3 +417,9 @@ def test_score_is_nan_when_actuals_are_all_zero():
 def test_score_by_group():
     out = score(make_predictions().query("model == 'm1'"), by=["item"])
     assert out.loc[("b", "m1"), "wape"] == pytest.approx(6 / 30)
+
+
+def test_score_by_column_named_like_an_internal_one():
+    predictions = make_predictions().query("model == 'm1'").rename(columns={"item": "error"})
+    out = score(predictions, by=["error"])
+    assert out["mae"].to_dict() == {("a", "m1"): 2.0, ("b", "m1"): 6.0}

@@ -11,7 +11,7 @@ from shipcast.backtest.splits import rolling_origin_splits
 from shipcast.exceptions import InvalidInputError
 
 Forecaster = Callable[[pd.DataFrame, pd.DataFrame], "pd.Series | np.ndarray"]
-"""``forecast(history, future)`` returning one prediction per row of ``future``."""
+"""``forecast(history, future)`` returns a Series aligned by index or an array in row order."""
 
 _RESULT_COLUMNS = ("origin", "lead", "model", "y_true", "y_pred")
 
@@ -109,7 +109,7 @@ def run_backtest(
     Raises
     ------
     InvalidInputError
-        If the data violates the schema or a forecaster returns a wrong length.
+        If the data violates the schema or predictions have a wrong shape or index.
     InsufficientHistoryError
         If there are too few periods for one split.
     """
@@ -138,6 +138,8 @@ def run_backtest(
             future = future.merge(
                 snapshot[[*keys, *plans.values]], on=keys, how="left", validate="one_to_one"
             )
+            # 계획 키가 문자열이면 병합 때 패널의 범주 코드가 사라지므로 원래 키를 유지한다.
+            future[keys] = actual[keys]
 
         lead = actual[schema.time].map({p: i for i, p in enumerate(split.test, start=1)})
         for name, forecaster in forecasters.items():
@@ -162,8 +164,9 @@ def _validate_panel(data: pd.DataFrame, schema: PanelSchema) -> pd.DatetimeIndex
     reserved = sorted(set(schema.keys) & set(_RESULT_COLUMNS))
     if reserved:
         raise InvalidInputError(f"key columns clash with result columns: {reserved}")
-    if schema.target in schema.known_future:
-        raise InvalidInputError("the target cannot be listed in known_future")
+    # 키와 known_future는 future에 그대로 실리므로, 여기에 target이 있으면 정답이 새어 나간다.
+    if schema.target in {*schema.keys, *schema.known_future}:
+        raise InvalidInputError("the target cannot be a key column or listed in known_future")
     missing = sorted({*schema.keys, schema.target, *schema.known_future} - set(data.columns))
     if missing:
         raise InvalidInputError(f"data is missing columns: {missing}")
@@ -177,7 +180,8 @@ def _validate_panel(data: pd.DataFrame, schema: PanelSchema) -> pd.DatetimeIndex
         raise InvalidInputError("data has more than one row per series and period")
 
     periods = pd.DatetimeIndex(data[schema.time].unique()).sort_values()
-    expected = pd.date_range(periods[0], periods[-1], freq=schema.freq)
+    # 단위를 맞춘다: pandas 2.x의 date_range는 ns라서, 날짜가 같아도 단위가 다르면 equals가 False다.
+    expected = pd.date_range(periods[0], periods[-1], freq=schema.freq, unit=periods.unit)
     # 기간이 통째로 빠지면 lead가 실제 시차와 어긋나므로 조용히 넘기지 않는다.
     if not periods.equals(expected):
         raise InvalidInputError(
@@ -199,14 +203,15 @@ def _validate_plans(plans: PlanSource, schema: PanelSchema) -> None:
 
 def _as_predictions(name: str, raw: "pd.Series | np.ndarray", future: pd.DataFrame) -> np.ndarray:
     """Convert forecaster output to an array aligned with ``future``."""
+    shape = np.shape(raw)
+    if shape != (len(future),):
+        raise InvalidInputError(f"{name!r} returned shape {shape}, expected ({len(future)},)")
     if isinstance(raw, pd.Series):
         # 행 순서를 바꿔 반환한 Series가 엉뚱한 행에 붙지 않도록 인덱스로 맞춘다.
-        if not raw.index.is_unique or set(raw.index) != set(future.index):
+        if not raw.index.is_unique or (raw.index.get_indexer(future.index) < 0).any():
             raise InvalidInputError(f"{name!r} returned a Series whose index differs from future")
         raw = raw.reindex(future.index)
-    y_pred = np.asarray(raw, dtype=float)
-    if y_pred.shape != (len(future),):
-        raise InvalidInputError(
-            f"{name!r} returned shape {y_pred.shape}, expected ({len(future)},)"
-        )
-    return y_pred
+    else:
+        raw = pd.Series(raw)
+    # nullable 컬럼과 object 배열 모두 pd.NA를 직접 float로 변환할 수 없다.
+    return raw.to_numpy(dtype=float, na_value=np.nan)

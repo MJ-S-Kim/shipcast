@@ -11,13 +11,14 @@ from shipcast.exceptions import InvalidInputError
 def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
     """Summarise forecast errors per model.
 
-    Only rows predicted by **every** model are scored. Otherwise a model that
+    Only rows with finite predictions from **every** model are scored. Otherwise a model that
     skips difficult rows would look better than one that attempts them.
 
     Parameters
     ----------
     predictions : pandas.DataFrame
-        Output of :func:`shipcast.backtest.run_backtest`.
+        Output of :func:`shipcast.backtest.run_backtest`. Columns added to it,
+        such as a customer group, must have the same value for every model.
     by : sequence of str
         Additional grouping columns, e.g. ``["lead"]`` or a customer group.
 
@@ -34,6 +35,12 @@ def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
 
         ``wape`` and ``bias`` are NaN if all actuals are zero, and every error
         is NaN if no row is scored.
+
+    Raises
+    ------
+    InvalidInputError
+        If required columns are missing, ``by`` includes ``model``, or a model
+        has multiple predictions for the same row.
     """
     by = list(by)
     required = {"origin", "lead", "model", "y_true", "y_pred", *by}
@@ -44,16 +51,26 @@ def score(predictions: pd.DataFrame, *, by: Sequence[str] = ()) -> pd.DataFrame:
         raise InvalidInputError("'model' is always a grouping column; remove it from by")
 
     row_id = [c for c in predictions.columns if c not in {"model", "y_true", "y_pred"}]
+    # 중복 예측이 다른 모델의 누락을 가리면 공통 행 수가 부풀려진다.
+    if predictions.duplicated([*row_id, "model"]).any():
+        raise InvalidInputError("duplicate predictions for the same row and model")
     predicted = np.isfinite(predictions["y_pred"])
-    comparable = predicted.groupby([predictions[c] for c in row_id]).transform("all")
+    n_predicted = predicted.groupby(
+        [predictions[c] for c in row_id], observed=True, dropna=False
+    ).transform("sum")
+    # 모델 수와 비교한다: 행 자체가 없는 모델도 예측하지 못한 것으로 센다.
+    comparable = n_predicted == predictions["model"].nunique()
 
     error = (predictions["y_pred"] - predictions["y_true"]).where(comparable)
-    parts = predictions[[*by, "model"]].assign(
-        abs_error=error.abs(),
-        error=error,
-        abs_actual=predictions["y_true"].abs().where(comparable),
+    parts = pd.DataFrame(
+        {
+            "abs_error": error.abs(),
+            "error": error,
+            "abs_actual": predictions["y_true"].abs().where(comparable),
+        }
     )
-    grouped = parts.groupby([*by, "model"])
+    # 이름이 아니라 값으로 묶는다: by 컬럼 이름이 parts의 컬럼과 같아도 덮어쓰이지 않는다.
+    grouped = parts.groupby([predictions[c] for c in [*by, "model"]], observed=True, dropna=False)
     total = grouped[["abs_error", "error", "abs_actual"]].sum(min_count=1)
     denominator = total["abs_actual"].where(total["abs_actual"] > 0)
     return pd.DataFrame(

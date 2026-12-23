@@ -64,9 +64,12 @@ def rolling_origin_splits(
     InsufficientHistoryError
         If not even one complete split fits.
     """
-    for name, value in {"horizon": horizon, "min_train": min_train, "step": step}.items():
-        if value < 1:
-            raise InvalidInputError(f"{name} must be at least 1, got {value}")
+    lengths = {"horizon": horizon, "min_train": min_train, "step": step}
+    if max_train is not None:
+        lengths["max_train"] = max_train
+    for name, value in lengths.items():
+        if not pd.api.types.is_integer(value) or value < 1:
+            raise InvalidInputError(f"{name} must be a positive integer, got {value}")
     if max_train is not None and max_train < min_train:
         raise InvalidInputError(f"max_train ({max_train}) must be >= min_train ({min_train})")
     if not (periods.is_monotonic_increasing and periods.is_unique):

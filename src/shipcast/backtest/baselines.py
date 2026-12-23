@@ -7,7 +7,7 @@ from shipcast.exceptions import InvalidInputError
 
 
 def naive(schema: PanelSchema) -> Forecaster:
-    """Repeat the actual of the last known period of each series."""
+    """Repeat each series' actual at the origin, or NaN if it is absent."""
     return seasonal_naive(schema, season_length=1)
 
 
@@ -27,22 +27,20 @@ def seasonal_naive(schema: PanelSchema, *, season_length: int) -> Forecaster:
     Forecaster
         Predicts NaN where the series has no actual in the referenced period.
     """
-    if season_length < 1:
-        raise InvalidInputError(f"season_length must be at least 1, got {season_length}")
+    if not pd.api.types.is_integer(season_length) or season_length < 1:
+        raise InvalidInputError(f"season_length must be a positive integer, got {season_length}")
 
     def forecast(history: pd.DataFrame, future: pd.DataFrame) -> pd.Series:
-        origin = history[schema.time].max()
-        offset = pd.tseries.frequencies.to_offset(schema.freq)
-        # 지평이 계절보다 길면 마지막 계절을 반복한다: 참조 시점은 항상 origin 이하여야 한다.
-        reference = {}
-        for lead, period in enumerate(
-            pd.date_range(origin, future[schema.time].max(), freq=offset)[1:], start=1
-        ):
-            periods_back = season_length - 1 - (lead - 1) % season_length
-            reference[period] = pd.date_range(end=origin, periods=periods_back + 1, freq=offset)[0]
+        train = history[schema.time].drop_duplicates().sort_values(ignore_index=True)
+        test = pd.date_range(train.iloc[-1], future[schema.time].max(), freq=schema.freq)[1:]
+        # 학습 구간 밖의 날짜는 일광절약시간 전환 등으로 존재하지 않을 수 있다.
+        # 마지막 계절을 위치로 반복하면 학습 시작 전의 음수 위치는 map에서 NaT가 된다.
+        position = {
+            period: len(train) - season_length + i % season_length for i, period in enumerate(test)
+        }
 
         lookup = future[list(schema.series)].copy()
-        lookup[schema.time] = future[schema.time].map(reference)
+        lookup[schema.time] = future[schema.time].map(position).map(train)
         actuals = history[[*schema.keys, schema.target]]
         merged = lookup.merge(actuals, on=list(schema.keys), how="left", validate="many_to_one")
         return pd.Series(merged[schema.target].to_numpy(), index=future.index)
